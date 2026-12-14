@@ -85,7 +85,7 @@ class ResolvedMetadata:
             raise MissingRequiredMetadata(target, missing)
 
 
-def read_elabftw_metadata(path):
+def read_elabftw_metadata(path, *, keys=None):
     """Return partial values without fabricating reconstruction metadata."""
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
     fields = raw.get("metadata_decoded", {}).get("extra_fields", {})
@@ -101,6 +101,8 @@ def read_elabftw_metadata(path):
     }
     mapping = {key: label for label, (key, _, _) in FIELDS.items()}
     for key, field_name in mapping.items():
+        if keys is not None and key not in keys:
+            continue
         item = fields.get(field_name, {})
         value = item.get("value") if isinstance(item, dict) else item
         if not populated(value):
@@ -136,6 +138,8 @@ def read_elabftw_metadata(path):
             result[key + "_unit"] = {"h": "hour", "min": "minute", "°C": "degC"}.get(
                 unit, unit
             )
+    if keys is not None:
+        return result, raw
     instrument = result.get("instrument_name")
     if isinstance(instrument, int) or (
         isinstance(instrument, str) and instrument.isdigit()

@@ -10,6 +10,7 @@ import base64
 import re
 import struct
 from dataclasses import dataclass
+from datetime import timezone
 from pathlib import Path
 
 import numpy as np
@@ -125,6 +126,12 @@ class ZeissSource:
                         raise ValueError(f"Missing or invalid image stream: {stream}")
             self.raw_metadata = metadata_streams(ole, excluded)
             self._read_values(ole)
+            if self.kind == ".txm":
+                written = ole.root.getmtime()
+                if written is not None:
+                    self.values["reconstruction_date"] = written.replace(
+                        tzinfo=timezone.utc
+                    ).isoformat()
 
     def _read_values(self, ole):
         mapping = {

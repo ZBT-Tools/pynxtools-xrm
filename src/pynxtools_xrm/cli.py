@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from pynxtools_xrm.definitions import prepare_definitions
-from pynxtools_xrm.errors import MissingRequiredMetadata
+from pynxtools_xrm.errors import MetadataConflict, MissingRequiredMetadata
 from pynxtools_xrm.models import CompressionConfig
 from pynxtools_xrm.streaming_writer import convert
 from pynxtools_xrm.tiff_stack import TiffSource, discover_tiff_stack
@@ -57,8 +57,10 @@ def main(argv=None):
             )
         )
         return 0
-    if args.input and (args.metadata or args.supplements):
-        command.error("--metadata and --supplements apply only to TIFF stacks")
+    if args.input and args.supplements:
+        command.error("--supplements applies only to TIFF stacks")
+    if args.input and args.metadata and args.input.suffix.casefold() != ".txm":
+        command.error("--metadata applies only to TXM and TIFF inputs")
     try:
         report = convert(
             args.input or args.tiffs,
@@ -74,7 +76,7 @@ def main(argv=None):
             ),
             overwrite=args.overwrite,
         )
-    except MissingRequiredMetadata as exc:
+    except (MissingRequiredMetadata, MetadataConflict) as exc:
         parser.exit(1, f"{exc}\n")
     print(
         json.dumps(

@@ -5,9 +5,9 @@ from pathlib import Path
 import olefile
 from nomad.parsing import MatchingParser
 
-from pynxtools_xrm.errors import MissingRequiredMetadata
+from pynxtools_xrm.errors import MetadataConflict, MissingRequiredMetadata
 from pynxtools_xrm.models import CompressionConfig
-from pynxtools_xrm.nomad.jobs import find_config, output_relative
+from pynxtools_xrm.nomad.jobs import find_config, output_relative, safe_raw_path
 from pynxtools_xrm.streaming_writer import convert
 
 
@@ -45,10 +45,15 @@ class XRMRawParser(MatchingParser):
             input_file=source.relative_to(root).as_posix(), output=output, export=False
         )
         archive.data = section
+        metadata = None
+        if source.suffix.casefold() == ".txm" and config.get("metadata_file"):
+            metadata = safe_raw_path(root, config["metadata_file"])
         try:
             report = convert(
                 source,
                 output_path,
+                metadata_file=metadata,
+                sample_root=root,
                 compression=CompressionConfig(
                     level=int(config.get("gzip_level", 4)),
                     target_chunk_bytes=round(
@@ -57,7 +62,7 @@ class XRMRawParser(MatchingParser):
                 ),
                 overwrite=True,
             )
-        except MissingRequiredMetadata as exc:
+        except (MissingRequiredMetadata, MetadataConflict) as exc:
             section.conversion_status = str(exc)
             if logger is not None:
                 logger.error(str(exc))

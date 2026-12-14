@@ -2,7 +2,9 @@
 
 import base64
 import io
+import json
 import struct
+from datetime import datetime
 
 import h5py
 import numpy as np
@@ -22,6 +24,10 @@ def compound_files(tmp_path, monkeypatch):
     class Ole:
         def __init__(self, path):
             self.data = files[str(path)]
+            self.root = self
+
+        def getmtime(self):
+            return self.data.get("__mtime__")
 
         def __enter__(self):
             return self
@@ -33,7 +39,7 @@ def compound_files(tmp_path, monkeypatch):
             return name in self.data
 
         def listdir(self):
-            return [p.split("/") for p in self.data]
+            return [p.split("/") for p in self.data if p != "__mtime__"]
 
         def get_size(self, name):
             return len(self.data["/".join(name) if isinstance(name, list) else name])
@@ -175,7 +181,7 @@ def test_txm_missing_metadata_and_calibrated_volume(
     monkeypatch.setattr(
         "pynxtools_xrm.streaming_writer.ZeissSource", lambda path: source
     )
-    convert(path, output)
+    convert(path, output, sample_root=tmp_path)
     with h5py.File(output) as h:
         for i, frame in enumerate(frames):
             np.testing.assert_array_equal(h["entry/data/data"][:, i, :], frame.T)
@@ -299,3 +305,36 @@ def test_unknown_datatype_is_rejected(compound_files):
     files[str(path)]["ImageInfo/DataType"] = struct.pack("<I", 99)
     with pytest.raises(ValueError, match="Unsupported ZEISS DataType"):
         ZeissSource(path)
+
+
+def test_txm_explicit_elabftw_and_ole_timestamp(tmp_path, compound_files):
+    make, files = compound_files
+    original, _, streams = make(".txm")
+    path = tmp_path / "sample-a" / "session" / "tomo-A" / original.name
+    path.parent.mkdir(parents=True)
+    path.write_bytes(original.read_bytes())
+    files[str(path)] = streams
+    streams["__mtime__"] = datetime(2026, 8, 26, 3, 36, 22)
+    streams["ImageInfo/XrayPresent"] = b"\x01"
+    streams["ImageInfo/SrcAssemblyIndex"] = struct.pack("<i", 0)
+    streams["ConfigureBackup/ConfigSources/Source 1/SourceName"] = b"Test tube\0"
+    metadata = tmp_path / "elabftw.json"
+    fields = {
+        "Sample name": {"value": "different"},
+        "Source type": {"value": "Fixed Tube X-ray"},
+        "Reconstruction software": {"value": "Test reconstruction"},
+        "Software version": {"value": "1"},
+        "Reconstruction date": {"value": "ignored"},
+    }
+    output = tmp_path / "volume.nxs"
+    metadata.write_text(json.dumps({"metadata_decoded": {"extra_fields": fields}}))
+    with pytest.raises(MetadataConflict, match="different.*sample-a"):
+        convert(path, output, metadata_file=metadata, sample_root=tmp_path)
+    assert not output.exists()
+    fields["Sample name"]["value"] = "sample-a"
+    metadata.write_text(json.dumps({"metadata_decoded": {"extra_fields": fields}}))
+    convert(path, output, metadata_file=metadata, sample_root=tmp_path)
+    with h5py.File(output) as h:
+        assert h["entry/sample/name"].asstr()[()] == "sample-a"
+        assert h["entry/reconstruction/date"].asstr()[()] == "2026-08-26T03:36:22+00:00"
+        assert h["entry/reconstruction/program"].asstr()[()] == "Test reconstruction"

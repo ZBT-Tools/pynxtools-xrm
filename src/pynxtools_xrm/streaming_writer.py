@@ -17,7 +17,8 @@ from pynxtools.dataconverter.validate_file import validate_hdf_group_against
 from pynxtools.dataconverter.writer import Writer
 
 from pynxtools_xrm.binary_mapping import BINARY_MAPPINGS, nxgroup
-from pynxtools_xrm.metadata import json_value
+from pynxtools_xrm.errors import MetadataConflict
+from pynxtools_xrm.metadata import ResolvedMetadata, json_value, read_elabftw_metadata
 from pynxtools_xrm.models import CompressionConfig, ConversionReport, ImageLayout
 from pynxtools_xrm.reader import XRMReader
 from pynxtools_xrm.tiff_stack import TiffSource, discover_tiff_stack
@@ -152,6 +153,50 @@ def _write_frames(dataset, source, axis, progress):
     dataset.attrs["source_frames_sha256"] = digest.hexdigest()
 
 
+def _txm_metadata(source, metadata_file, sample_root):
+    meta = ResolvedMetadata()
+    folder = source.path.parents[2] if len(source.path.parents) >= 3 else None
+    if (
+        folder is not None
+        and folder.name
+        and (sample_root is None or folder.is_relative_to(Path(sample_root).resolve()))
+    ):
+        embedded = source.values.get("sample_name")
+        if embedded and embedded.strip() != folder.name:
+            raise MetadataConflict(
+                f"TXM sample name {embedded!r} differs from folder {folder.name!r}"
+            )
+        source.values["sample_name"] = folder.name
+    if metadata_file is None:
+        return None
+    path = Path(metadata_file).resolve()
+    values, _ = read_elabftw_metadata(
+        path,
+        keys={
+            "sample_name",
+            "source_type",
+            "reconstruction_program",
+            "reconstruction_version",
+        },
+    )
+    for key, value in values.items():
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+            raise ValueError(f"Invalid eLabFTW value for {key}")
+        value = str(value).strip()
+        if not value:
+            continue
+        embedded = source.values.get(key)
+        if key == "sample_name" and embedded and embedded.strip() != value:
+            raise MetadataConflict(
+                f"eLabFTW sample name {value!r} differs from TXM sample name {embedded!r}"
+            )
+        if not embedded:
+            source.values[key] = value
+        meta.values[key] = value
+    meta.sources["elabftw"] = str(path)
+    return meta
+
+
 def convert(
     input_path,
     output_file,
@@ -163,6 +208,7 @@ def convert(
     compression=None,
     overwrite=False,
     progress=None,
+    sample_root=None,
 ):
     input_path, output = Path(input_path).resolve(), Path(output_file).resolve()
     if output.suffix.casefold() != ".nxs" or output == input_path:
@@ -179,15 +225,24 @@ def convert(
             source, target_definition, metadata_file, supplements
         )
     else:
-        if metadata_file is not None or supplements is not None:
+        if supplements is not None or (
+            metadata_file is not None and input_path.suffix.casefold() != ".txm"
+        ):
             raise ValueError(
                 "ZEISS conversion accepts only metadata embedded in the input file"
             )
         source = ZeissSource(input_path)
+        metadata = (
+            _txm_metadata(source, metadata_file, sample_root)
+            if source.kind == ".txm"
+            else None
+        )
         layout = BINARY_MAPPINGS[source.kind](source)
         if target_definition is not None and target_definition != layout.definition:
             raise ValueError("ZEISS file extension and target definition disagree")
-        metadata = template = None
+        template = None
+    if metadata_file is not None and output == Path(metadata_file).resolve():
+        raise ValueError("Output aliases the metadata file")
     target, shape = layout.definition, layout.shape
     nxdl_path = helpers.get_nxdl_root_and_path(target)[1] if target else None
     identity, stamps = _identity(source, target, metadata, compression, nxdl_path)
@@ -228,6 +283,13 @@ def convert(
             with h5py.File(temporary, "a") as h:
                 if layout.write_metadata is not None:
                     layout.write_metadata(h)
+                    if metadata is not None:
+                        provenance = nxgroup(
+                            h["entry"], "metadata_provenance", "NXcollection"
+                        )
+                        provenance.create_dataset(
+                            "elabftw_file", data=metadata.sources["elabftw"]
+                        )
                 h.attrs["file_name"] = output.name
                 h.attrs["default"] = "entry"
                 h.attrs["xrm_input_identity"] = identity
