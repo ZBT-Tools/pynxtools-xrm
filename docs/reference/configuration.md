@@ -13,7 +13,7 @@ data:
 |---|---|---|
 | `input_file` | string; absent | Binary TXRM/TXM/XRM path relative to upload root; selects binary ownership |
 | `tiff_directory` | string; absent | TIFF slice directory relative to upload root; use when no `input_file` |
-| `metadata_file` | string; absent | TXM, TXRM and TIFF: explicitly assigned eLabFTW JSON path relative to upload root. Accepts an object or a list containing exactly one object. |
+| `metadata_file` | string; absent | TXM, TXRM and TIFF: eLabFTW JSON path relative to upload root. Accepts an object or a list containing exactly one object. |
 | `recipe_file` | legacy field | Accepted for existing archive YAMLs but no longer read during conversion |
 | `target_definition` | enum | TIFF target, defaults to `NXtomoproc`. Binary targets are fixed by the input type. |
 | `metadata_supplements` | JSON object; absent | TIFF only: resolver keys for missing values; see [metadata guide](../howto/additional-metadata.md) |
@@ -49,7 +49,10 @@ pynx-xrm convert (--input IMAGE | --tiffs DIRECTORY) --output FILE.nxs [OPTIONS]
 | `--chunk-mib SIZE` | Default `1.0` |
 | `--overwrite` | Allow validated replacement/reuse of an existing output |
 
-TIFF sidecars are explicit. `inspect` reports image dimensions, frame count, datatype and
+In NOMAD, TXM and TXRM automatically check JSON files in the image directory
+and its parent within the upload. A unique matching sample name selects the
+export. An explicit `metadata_file` in the matching archive YAML overrides this
+search. TIFF sidecars and CLI assignments are explicit. `inspect` reports image dimensions, frame count, datatype and
 auxiliary block names, or recipe information for RCP. It does not print every
 decoded image metadata field and does not replace full conversion validation.
 

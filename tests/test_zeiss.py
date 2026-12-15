@@ -10,7 +10,11 @@ import h5py
 import numpy as np
 import pytest
 
-from pynxtools_xrm.errors import MetadataConflict, MissingRequiredMetadata
+from pynxtools_xrm.errors import (
+    AmbiguousMetadataAssociation,
+    MetadataConflict,
+    MissingRequiredMetadata,
+)
 from pynxtools_xrm.geometry import berlin_timestamp, stage_orientation
 from pynxtools_xrm.metadata import ResolvedMetadata
 from pynxtools_xrm.streaming_writer import convert
@@ -381,3 +385,36 @@ def test_named_drift_txrm_marks_primary_frames_as_projections(tmp_path, compound
     convert(path, output)
     with h5py.File(output) as h:
         np.testing.assert_array_equal(h["entry/data/image_key"][:], [0, 3, 0])
+
+
+def test_automatic_elabftw_matches_sample_and_explicit_path_takes_precedence(
+    tmp_path, compound_files
+):
+    make, files = compound_files
+    original, _, streams = make()
+    path = tmp_path / "sample-a" / "session" / "tomo-A" / original.name
+    path.parent.mkdir(parents=True)
+    path.write_bytes(original.read_bytes())
+    files[str(path)] = streams
+    del streams["AcquisitionSettings/StatusString"]
+    metadata = path.parent.parent / "export.json"
+    fields = {
+        "Sample name": {"value": "sample-a"},
+        "Source type": {"value": "Fixed Tube X-ray"},
+    }
+    record = {"metadata_decoded": {"extra_fields": fields}}
+    metadata.write_text(json.dumps([record]), encoding="utf-8")
+    fields["Sample name"]["value"] = "another sample"
+    other = path.parent / "other.json"
+    other.write_text(json.dumps(record), encoding="utf-8")
+    output = tmp_path / "auto.nxs"
+    convert(path, output, sample_root=tmp_path)
+    with h5py.File(output) as h:
+        assert h["entry/sample/name"].asstr()[()] == "sample-a"
+    duplicate = path.parent / "duplicate.json"
+    duplicate.write_bytes(metadata.read_bytes())
+    with pytest.raises(
+        AmbiguousMetadataAssociation, match="duplicate.json.*export.json"
+    ):
+        convert(path, output, sample_root=tmp_path, overwrite=True)
+    convert(path, output, metadata_file=metadata, sample_root=tmp_path, overwrite=True)

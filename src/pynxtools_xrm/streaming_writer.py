@@ -8,7 +8,7 @@ import os
 import tempfile
 from contextlib import contextmanager
 from dataclasses import asdict, replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 import h5py
 import numpy as np
@@ -17,12 +17,12 @@ from pynxtools.dataconverter.validate_file import validate_hdf_group_against
 from pynxtools.dataconverter.writer import Writer
 
 from pynxtools_xrm.binary_mapping import BINARY_MAPPINGS, nxgroup
-from pynxtools_xrm.errors import MetadataConflict
+from pynxtools_xrm.errors import AmbiguousMetadataAssociation, MetadataConflict
 from pynxtools_xrm.metadata import ResolvedMetadata, json_value, read_elabftw_metadata
 from pynxtools_xrm.models import CompressionConfig, ConversionReport, ImageLayout
 from pynxtools_xrm.reader import XRMReader
 from pynxtools_xrm.tiff_stack import TiffSource, discover_tiff_stack
-from pynxtools_xrm.zeiss import ZeissSource
+from pynxtools_xrm.zeiss import ZeissSource, read_recipe
 
 
 @contextmanager
@@ -153,21 +153,85 @@ def _write_frames(dataset, source, axis, progress):
     dataset.attrs["source_frames_sha256"] = digest.hexdigest()
 
 
+def _nearby_files(source, root, suffix):
+    for directory in source.path.parents[:2]:
+        if directory.is_relative_to(root):
+            for path in sorted(directory.iterdir()):
+                resolved = path.resolve()
+                if (
+                    path.suffix.casefold() == suffix
+                    and resolved.parent == directory
+                    and resolved.is_file()
+                ):
+                    yield resolved
+
+
+def _discover_elabftw(source, root, folder):
+    name = source.values.get("sample_name")
+    if source.kind == ".txrm" and not name:
+        image = tuple(part.casefold() for part in source.path.parts[-2:])
+        recipe_names = {
+            point["SampleName"].strip()
+            for recipe in _nearby_files(source, root, ".rcp")
+            for point in read_recipe(recipe)["points"].values()
+            if point.get("SampleName")
+            and any(
+                tuple(
+                    part.casefold() for part in PureWindowsPath(point[key]).parts[-2:]
+                )
+                == image
+                for key in ("AcqFileName", "SrcDriftFileName")
+                if point.get(key)
+            )
+        }
+        if len(recipe_names) > 1:
+            raise AmbiguousMetadataAssociation(
+                f"Conflicting RCP sample names for {source.path.name}: {sorted(recipe_names)}"
+            )
+        name = next(iter(recipe_names), None)
+    if folder is not None:
+        if name and name.strip() != folder.name:
+            raise MetadataConflict(
+                f"Sample name {name!r} differs from folder {folder.name!r}"
+            )
+        name = folder.name
+    if not name:
+        return None
+    matches = []
+    for path in _nearby_files(source, root, ".json"):
+        try:
+            values, _ = read_elabftw_metadata(path, keys={"sample_name"})
+        except (ValueError, AttributeError):
+            continue
+        sample = values.get("sample_name")
+        if isinstance(sample, str) and sample.strip() == name.strip():
+            matches.append(path)
+    if len(matches) > 1:
+        paths = ", ".join(str(path.relative_to(root)) for path in matches)
+        raise AmbiguousMetadataAssociation(
+            f"Multiple eLabFTW exports match sample {name!r}: {paths}. "
+            "Select metadata_file in an .archive.yaml."
+        )
+    return matches[0] if matches else None
+
+
 def _binary_metadata(source, metadata_file, sample_root):
     meta = ResolvedMetadata()
     folder = source.path.parents[2] if len(source.path.parents) >= 3 else None
-    if (
-        source.kind == ".txm"
-        and folder is not None
-        and folder.name
-        and (sample_root is None or folder.is_relative_to(Path(sample_root).resolve()))
+    root = Path(sample_root).resolve() if sample_root is not None else None
+    if folder is not None and (
+        not folder.name or (root is not None and not folder.is_relative_to(root))
     ):
+        folder = None
+    if source.kind == ".txm" and folder is not None:
         embedded = source.values.get("sample_name")
         if embedded and embedded.strip() != folder.name:
             raise MetadataConflict(
                 f"TXM sample name {embedded!r} differs from folder {folder.name!r}"
             )
         source.values["sample_name"] = folder.name
+    if metadata_file is None and root is not None:
+        metadata_file = _discover_elabftw(source, root, folder)
     if metadata_file is None:
         return None
     path = Path(metadata_file).resolve()
@@ -238,6 +302,8 @@ def convert(
         if target_definition is not None and target_definition != layout.definition:
             raise ValueError("ZEISS file extension and target definition disagree")
         template = None
+    if metadata is not None and source.kind in {".txm", ".txrm"}:
+        metadata_file = metadata.sources["elabftw"]
     if metadata_file is not None and output == Path(metadata_file).resolve():
         raise ValueError("Output aliases the metadata file")
     target, shape = layout.definition, layout.shape
