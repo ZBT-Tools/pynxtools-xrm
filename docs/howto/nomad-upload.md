@@ -1,14 +1,15 @@
 # Structure and process a NOMAD upload
 
-Automatic processing needs a configured server, supported image files, complete
-embedded metadata for the selected output. Directory layout alone cannot guarantee
+Automatic processing needs a configured server, supported image files, enough
+metadata for the selected output. Directory layout alone cannot guarantee
 that arbitrary manufacturer files satisfy the supported profile. First complete
 [Oasis deployment](oasis-deployment.md).
 
 ## Binary image upload
 
 Upload the ZEISS files individually or in their original directory tree.
-The binary parser processes each supported file using its embedded metadata.
+The binary parser reads embedded metadata and can supplement TXM and TXRM
+with a matching eLabFTW JSON export.
 The file extension selects the output structure. Missing application fields
 are listed in the conversion status before a new NeXus output is written.
 
@@ -21,6 +22,33 @@ data:
   output: results/acquisition.nxs
   gzip_level: 4
 ```
+
+### Example: TXM and drift TXRM with automatic eLabFTW assignment
+
+Upload the sample folder with the acquisition subfolder:
+
+```text
+AvCarb_FLEX_20bar/
+└── AvCarb_FLEX_20bar_smal/
+    ├── 6100_SDP_XRM_576_001.json
+    └── tomo-A/
+        ├── AvCarb_FLEX_20bar_tomo-A_recon.txm
+        └── AvCarb_FLEX_20bar_tomo-A_Drift.txrm
+```
+
+For each image, NOMAD checks for JSON files directly in the image directory
+and directly in its parent, within the upload. In this example, put the export
+either in `tomo-A/` or in `AvCarb_FLEX_20bar_smal/` as shown. A JSON directly
+in `AvCarb_FLEX_20bar/` is outside the automatic search.
+
+The export filename is arbitrary as long as it ends in `.json`. The match
+uses `Sample name` in the export, which is `AvCarb_FLEX_20bar` here. Keep only
+one matching export in the two searched directories. If several exports match,
+the conversion reports their paths.
+
+A unique match is used automatically. To select a specific export, set
+`metadata_file` for the image in an optional `*.archive.yaml`. The explicit
+path takes precedence over automatic discovery.
 
 ## Path and configuration rules
 
