@@ -153,11 +153,12 @@ def _write_frames(dataset, source, axis, progress):
     dataset.attrs["source_frames_sha256"] = digest.hexdigest()
 
 
-def _txm_metadata(source, metadata_file, sample_root):
+def _binary_metadata(source, metadata_file, sample_root):
     meta = ResolvedMetadata()
     folder = source.path.parents[2] if len(source.path.parents) >= 3 else None
     if (
-        folder is not None
+        source.kind == ".txm"
+        and folder is not None
         and folder.name
         and (sample_root is None or folder.is_relative_to(Path(sample_root).resolve()))
     ):
@@ -170,15 +171,10 @@ def _txm_metadata(source, metadata_file, sample_root):
     if metadata_file is None:
         return None
     path = Path(metadata_file).resolve()
-    values, _ = read_elabftw_metadata(
-        path,
-        keys={
-            "sample_name",
-            "source_type",
-            "reconstruction_program",
-            "reconstruction_version",
-        },
-    )
+    keys = {"sample_name", "source_type"}
+    if source.kind == ".txm":
+        keys.update(("reconstruction_program", "reconstruction_version"))
+    values, _ = read_elabftw_metadata(path, keys=keys)
     for key, value in values.items():
         if isinstance(value, bool) or not isinstance(value, (str, int, float)):
             raise ValueError(f"Invalid eLabFTW value for {key}")
@@ -188,7 +184,7 @@ def _txm_metadata(source, metadata_file, sample_root):
         embedded = source.values.get(key)
         if key == "sample_name" and embedded and embedded.strip() != value:
             raise MetadataConflict(
-                f"eLabFTW sample name {value!r} differs from TXM sample name {embedded!r}"
+                f"eLabFTW sample name {value!r} differs from sample name {embedded!r}"
             )
         if not embedded:
             source.values[key] = value
@@ -226,15 +222,16 @@ def convert(
         )
     else:
         if supplements is not None or (
-            metadata_file is not None and input_path.suffix.casefold() != ".txm"
+            metadata_file is not None
+            and input_path.suffix.casefold() not in {".txm", ".txrm"}
         ):
             raise ValueError(
                 "ZEISS conversion accepts only metadata embedded in the input file"
             )
         source = ZeissSource(input_path)
         metadata = (
-            _txm_metadata(source, metadata_file, sample_root)
-            if source.kind == ".txm"
+            _binary_metadata(source, metadata_file, sample_root)
+            if source.kind in {".txm", ".txrm"}
             else None
         )
         layout = BINARY_MAPPINGS[source.kind](source)

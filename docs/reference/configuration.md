@@ -13,7 +13,7 @@ data:
 |---|---|---|
 | `input_file` | string; absent | Binary TXRM/TXM/XRM path relative to upload root; selects binary ownership |
 | `tiff_directory` | string; absent | TIFF slice directory relative to upload root; use when no `input_file` |
-| `metadata_file` | string; absent | TIFF only: eLabFTW-style JSON path relative to upload root |
+| `metadata_file` | string; absent | TXM, TXRM and TIFF: explicitly assigned eLabFTW JSON path relative to upload root. Accepts an object or a list containing exactly one object. |
 | `recipe_file` | legacy field | Accepted for existing archive YAMLs but no longer read during conversion |
 | `target_definition` | enum | TIFF target, defaults to `NXtomoproc`. Binary targets are fixed by the input type. |
 | `metadata_supplements` | JSON object; absent | TIFF only: resolver keys for missing values; see [metadata guide](../howto/additional-metadata.md) |

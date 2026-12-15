@@ -146,7 +146,11 @@ def map_txrm(source):
         angles = None
     mode = values.get("acquisition_mode", "").casefold()
     keys = None
-    if mode == "tomography":
+    # ZEISS *_Drift.txrm primary frames are treated as sample projections at
+    # the drift angle. Reference images are preserved in separate blocks.
+    # This naming convention supplies the role when the bundle has no mode.
+    drift_series = not mode and source.path.stem.casefold().endswith("_drift")
+    if mode == "tomography" or drift_series:
         keys = np.zeros(n, dtype=np.int32)
         has_image = source.raw_metadata.get("ImageInfo/HasImage")
         if has_image is not None:

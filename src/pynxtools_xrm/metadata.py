@@ -88,6 +88,12 @@ class ResolvedMetadata:
 def read_elabftw_metadata(path, *, keys=None):
     """Return partial values without fabricating reconstruction metadata."""
     raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    if isinstance(raw, list):
+        if len(raw) != 1 or not isinstance(raw[0], dict):
+            raise ValueError("An eLabFTW JSON list must contain exactly one object")
+        raw = raw[0]
+    if not isinstance(raw, dict):
+        raise ValueError("eLabFTW JSON must contain an object")
     fields = raw.get("metadata_decoded", {}).get("extra_fields", {})
     if not isinstance(fields, dict):
         raise ValueError("metadata_decoded.extra_fields must be an object")

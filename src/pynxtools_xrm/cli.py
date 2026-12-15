@@ -59,8 +59,12 @@ def main(argv=None):
         return 0
     if args.input and args.supplements:
         command.error("--supplements applies only to TIFF stacks")
-    if args.input and args.metadata and args.input.suffix.casefold() != ".txm":
-        command.error("--metadata applies only to TXM and TIFF inputs")
+    if (
+        args.input
+        and args.metadata
+        and args.input.suffix.casefold() not in {".txm", ".txrm"}
+    ):
+        command.error("--metadata applies only to TXM, TXRM and TIFF inputs")
     try:
         report = convert(
             args.input or args.tiffs,

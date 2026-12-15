@@ -327,14 +327,57 @@ def test_txm_explicit_elabftw_and_ole_timestamp(tmp_path, compound_files):
         "Reconstruction date": {"value": "ignored"},
     }
     output = tmp_path / "volume.nxs"
-    metadata.write_text(json.dumps({"metadata_decoded": {"extra_fields": fields}}))
+    metadata.write_text(json.dumps([{"metadata_decoded": {"extra_fields": fields}}]))
     with pytest.raises(MetadataConflict, match="different.*sample-a"):
         convert(path, output, metadata_file=metadata, sample_root=tmp_path)
     assert not output.exists()
     fields["Sample name"]["value"] = "sample-a"
-    metadata.write_text(json.dumps({"metadata_decoded": {"extra_fields": fields}}))
+    metadata.write_text(json.dumps([{"metadata_decoded": {"extra_fields": fields}}]))
     convert(path, output, metadata_file=metadata, sample_root=tmp_path)
     with h5py.File(output) as h:
         assert h["entry/sample/name"].asstr()[()] == "sample-a"
         assert h["entry/reconstruction/date"].asstr()[()] == "2026-08-26T03:36:22+00:00"
         assert h["entry/reconstruction/program"].asstr()[()] == "Test reconstruction"
+
+
+def test_txrm_elabftw_fills_sample_and_source_without_inventing_image_key(
+    tmp_path, compound_files
+):
+    make, _ = compound_files
+    path, _, streams = make()
+    del streams["AcquisitionSettings/StatusString"]
+    mode = streams.pop("AcquisitionSettings/AcqModeString")
+    metadata = tmp_path / "elabftw.json"
+    fields = {
+        "Sample name": {"value": "sample-a"},
+        "Source type": {"value": "Fixed Tube X-ray"},
+    }
+    record = {"metadata_decoded": {"extra_fields": fields}}
+    metadata.write_text(json.dumps([record, record]))
+    output = tmp_path / "raw.nxs"
+    with pytest.raises(ValueError, match="exactly one object"):
+        convert(path, output, metadata_file=metadata)
+    metadata.write_text(json.dumps([record]))
+    with pytest.raises(MissingRequiredMetadata) as exc:
+        convert(path, output, metadata_file=metadata)
+    assert exc.value.missing == ("instrument/detector/image_key",)
+    streams["AcquisitionSettings/AcqModeString"] = mode
+    convert(path, output, metadata_file=metadata)
+    with h5py.File(output) as h:
+        assert h["entry/sample/name"].asstr()[()] == "sample-a"
+        assert h["entry/instrument/source/type"].asstr()[()] == "Fixed Tube X-ray"
+        np.testing.assert_array_equal(h["entry/data/image_key"][:], [0, 0, 0])
+
+
+def test_named_drift_txrm_marks_primary_frames_as_projections(tmp_path, compound_files):
+    make, files = compound_files
+    original, _, streams = make()
+    path = original.with_stem(original.stem + "_Drift")
+    path.write_bytes(original.read_bytes())
+    files[str(path)] = streams
+    del streams["AcquisitionSettings/AcqModeString"]
+    streams["ImageInfo/HasImage"] = struct.pack("<3i", 1, 0, 1)
+    output = tmp_path / "drift.nxs"
+    convert(path, output)
+    with h5py.File(output) as h:
+        np.testing.assert_array_equal(h["entry/data/image_key"][:], [0, 3, 0])

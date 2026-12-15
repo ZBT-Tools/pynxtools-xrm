@@ -46,7 +46,9 @@ class XRMRawParser(MatchingParser):
         )
         archive.data = section
         metadata = None
-        if source.suffix.casefold() == ".txm" and config.get("metadata_file"):
+        if source.suffix.casefold() in {".txm", ".txrm"} and config.get(
+            "metadata_file"
+        ):
             metadata = safe_raw_path(root, config["metadata_file"])
         try:
             report = convert(
